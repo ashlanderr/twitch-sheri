@@ -9,6 +9,7 @@ from typing import Protocol
 from .config import Config
 from .events import Event, EventQueue, Role
 from .memory import Memory
+from .skills import Skills
 from .tools import Tools, TurnContext
 
 log = logging.getLogger(__name__)
@@ -29,10 +30,15 @@ class LLM(Protocol):
     async def complete(self, messages: list[dict], tools: list[dict]) -> tuple[dict, int]: ...
 
 
-def build_system_prompt(prompts_dir: Path, memory: Memory) -> str:
+def build_system_prompt(prompts_dir: Path, memory: Memory, skills: Skills) -> str:
     system = (prompts_dir / "system.md").read_text(encoding="utf-8").strip()
     people = (prompts_dir / "people.md").read_text(encoding="utf-8").strip()
-    return f"{system}\n\n{people}\n\n# Индекс памяти\n\n{memory.index()}"
+    # Список скиллов не меняется, поэтому стоит до индекса памяти: так кэш токенов
+    # после обрезки истории сбрасывается только с места индекса.
+    return (
+        f"{system}\n\n{people}\n\n# Список скиллов\n\n{skills.index()}"
+        f"\n\n# Индекс памяти\n\n{memory.index()}"
+    )
 
 
 class Agent:
@@ -54,7 +60,7 @@ class Agent:
         self.clock = time.monotonic
 
     def _build_system_prompt(self) -> str:
-        return build_system_prompt(self.config.prompts_dir, self.memory)
+        return build_system_prompt(self.config.prompts_dir, self.memory, self.tools.skills)
 
     def _load_history(self) -> list[dict]:
         if self.history_path.exists():

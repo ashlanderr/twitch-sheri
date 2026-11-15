@@ -24,7 +24,7 @@ from sheri.agent import Agent
 from sheri.config import load_config
 from sheri.events import Event, Role
 from sheri.memory import Memory
-from sheri.tools import Tools
+from sheri.__main__ import make_tools
 
 
 async def run_scene(name, lines, config, memory_dir, llm, limit):
@@ -34,7 +34,7 @@ async def run_scene(name, lines, config, memory_dir, llm, limit):
             shutil.copytree(memory_dir, config.data_dir / "memory")
         memory = Memory(config.data_dir / "memory")
         log = [f"## {name}"]
-        agent = Agent(llm, Tools(Recorder(log), memory), memory, config)
+        agent = Agent(llm, make_tools(config, Recorder(log), memory), memory, config)
         for user, text in lines:
             log.append(f"{user}: {text}")
             size = len(log)

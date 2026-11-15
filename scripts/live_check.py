@@ -15,7 +15,7 @@ from sheri.console import ConsoleChannel
 from sheri.events import Event, Role
 from sheri.llm import RouterAI
 from sheri.memory import Memory
-from sheri.tools import Tools
+from sheri.__main__ import make_tools
 
 SCRIPT = [
     (Role.MODERATOR, "ashllanderr", "Шери, привет"),
@@ -30,7 +30,7 @@ async def main():
     logging.getLogger("httpx").setLevel(logging.WARNING)
     config = replace(load_config(), data_dir=Path(tempfile.mkdtemp()))
     memory = Memory(config.data_dir / "memory")
-    agent = Agent(RouterAI(config), Tools(ConsoleChannel(), memory), memory, config)
+    agent = Agent(RouterAI(config), make_tools(config, ConsoleChannel(), memory), memory, config)
     for role, user, text in SCRIPT:
         print(f"\n{user}> {text}")
         await agent.handle([Event("console", role, user, text)])

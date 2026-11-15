@@ -22,9 +22,13 @@ class Config:
     debounce_seconds: float = 3.0
     batch_max_wait_seconds: float = 8.0
     max_batch: int = 20
-    max_tool_rounds: int = 5
+    # Анекдот: use_skill, joke_search, иногда второй поиск, потом say.
+    max_tool_rounds: int = 6
     prompts_dir: Path = ROOT / "prompts"
     data_dir: Path = ROOT / "data"
+    skills_dir: Path = ROOT / "skills"
+    # Отдельно от data_dir: прогоны evals работают во временной папке, а база общая.
+    jokes_path: Path = ROOT / "data" / "jokes.jsonl"
     twitch_client_id: str = ""
     # Стрим-комп: клиент на нём присылает голос и снимки экрана, бот его ждёт.
     stream_pc_host: str = "0.0.0.0"

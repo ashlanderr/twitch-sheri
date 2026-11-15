@@ -4,7 +4,9 @@ from dataclasses import dataclass, replace
 from typing import Awaitable, Callable, Protocol
 
 from .events import Role
+from .jokes import Jokes
 from .memory import Memory, MemoryError
+from .skills import SkillError, Skills
 
 log = logging.getLogger(__name__)
 
@@ -68,10 +70,19 @@ def _schema(optional: tuple[str, ...] = (), **properties: str) -> dict:
 
 
 class Tools:
-    def __init__(self, channel: Channel, memory: Memory, screen: Screen | None = None):
+    def __init__(
+        self,
+        channel: Channel,
+        memory: Memory,
+        screen: Screen | None = None,
+        skills: Skills | None = None,
+        jokes: Jokes | None = None,
+    ):
         self.channel = channel
         self.memory = memory
         self.screen = screen
+        self.skills = skills or Skills()
+        self.jokes = jokes
         self._tools = {tool.name: tool for tool in self._build()}
         # Список не меняется в течение жизни бота: его смена сбросила бы кэш токенов.
         self.schemas = [
@@ -109,6 +120,15 @@ class Tools:
                  "Посмотреть на стрим: снимок того, что сейчас видят зрители. Картинка придёт "
                  "следующим сообщением и пробудет в истории 5 минут или до следующего снимка.",
                  _schema(), Role.VIEWER, self._look_at_screen),
+            Tool("use_skill",
+                 "Открыть скилл: подробную инструкцию под задачу из списка скиллов в системном промпте.",
+                 _schema(name="Имя скилла"), Role.VIEWER, self._use_skill),
+            Tool("joke_search",
+                 "Найти анекдоты в базе anekdot.ru по теме. Возвращает несколько штук, "
+                 "уже выданные раньше повторно не приходят.",
+                 _schema(query="1-3 ключевых слова темы, например «программист» или «тёща "
+                         "рыбалка». Пустая строка: случайные хорошие анекдоты"),
+                 Role.VIEWER, self._joke_search),
             Tool("timeout_user", "Выдать зрителю таймаут.",
                  _schema(login="Ник зрителя", seconds="Длительность в секундах, числом",
                          reason="Причина"), Role.MODERATOR, self._timeout_user),
@@ -131,7 +151,7 @@ class Tools:
             )
         try:
             result = await tool.handler(json.loads(raw_args or "{}"), ctx)
-        except (ToolError, MemoryError) as error:
+        except (ToolError, MemoryError, SkillError) as error:
             return ToolResult(f"ошибка: {error}")
         except Exception as error:
             log.exception("Инструмент %s упал", name)
@@ -174,6 +194,17 @@ class Tools:
         if self.screen is None:
             raise ToolError("экран не подключён: бот запущен без --stream-pc")
         return ToolResult("снимок экрана в следующем сообщении", image=await self.screen.capture())
+
+    async def _use_skill(self, args: dict, ctx: TurnContext) -> str:
+        return self.skills.read(args["name"])
+
+    async def _joke_search(self, args: dict, ctx: TurnContext) -> str:
+        if self.jokes is None:
+            raise ToolError("база анекдотов не загрузилась, придётся обойтись без неё")
+        found = self.jokes.search(args["query"])
+        if not found:
+            return "ничего не нашлось, попробуй другое слово или пустой запрос"
+        return "\n\n".join(f"{number}. {text}" for number, text in enumerate(found, 1))
 
     async def _timeout_user(self, args: dict, ctx: TurnContext) -> str:
         seconds = int(args["seconds"])

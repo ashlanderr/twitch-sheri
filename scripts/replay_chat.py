@@ -25,7 +25,7 @@ from sheri.config import load_config
 from sheri.events import Event, Role, _same_turn
 from sheri.llm import RouterAI
 from sheri.memory import Memory
-from sheri.tools import Tools
+from sheri.__main__ import make_tools
 
 BOT = "sheri_cat"
 SKIP = {BOT, "jeetbot"}
@@ -121,7 +121,7 @@ async def main():
     memory = Memory(config.data_dir / "memory")
     log: list[str] = []
     llm = CostingRouterAI(config)
-    agent = Agent(llm, Tools(Recorder(log), memory), memory, config)
+    agent = Agent(llm, make_tools(config, Recorder(log), memory), memory, config)
 
     for batch in batches(messages, config.debounce_seconds, config.batch_max_wait_seconds):
         for event in batch:

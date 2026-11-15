@@ -9,18 +9,26 @@ from .config import Config, load_config
 from .console import ConsoleChannel, read_console
 from .events import EventQueue
 from .hearing import Hearing
+from .jokes import load_jokes
 from .llm import RouterAI
 from .memory import Memory
+from .skills import Skills
 from .tools import Tools
 from .twitch import TwitchChannel
 from .twitch_auth import TokenStore, device_login, import_token
+
+
+def make_tools(config: Config, channel, memory: Memory, screen=None) -> Tools:
+    # При первом запуске скачивает базу анекдотов, дальше просто читает её.
+    jokes = load_jokes(config.jokes_path, config.data_dir / "jokes_seen.json")
+    return Tools(channel, memory, screen, Skills(config.skills_dir), jokes)
 
 
 def build_agent(config: Config, channel, screen=None) -> tuple[Agent, EventQueue]:
     if not config.api_key:
         sys.exit("Укажи ROUTERAI_API_KEY в файле .env")
     memory = Memory(config.data_dir / "memory")
-    agent = Agent(RouterAI(config), Tools(channel, memory, screen), memory, config)
+    agent = Agent(RouterAI(config), make_tools(config, channel, memory, screen), memory, config)
     return agent, EventQueue(config.debounce_seconds, config.batch_max_wait_seconds, config.max_batch)
 
 
