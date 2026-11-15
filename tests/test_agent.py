@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -422,3 +423,63 @@ async def test_screenshot_without_client_is_an_error_for_model(config):
     tool_reply = llm.requests[1][0][-1]
     assert tool_reply["role"] == "tool"
     assert tool_reply["content"].startswith("ошибка: экран не подключён")
+
+
+def tool_texts(agent):
+    return [message["content"] for message in agent.history if message["role"] == "tool"]
+
+
+async def test_reply_is_held_when_same_person_adds_to_question(config):
+    agent, llm, channel, _ = make(
+        config, [call("say", text="видимо пинг"), call("say", "2", text="пинг большой, вот и мажет")]
+    )
+    agent.queue = EventQueue(0.01, 0.1, 20)
+    agent.queue.put(viewer("в смысле почему пинг большой?"))
+    agent.queue.put(viewer("я тоже тут", user="petya"))
+    await agent.handle([viewer("шери, что с игрой?")])
+    assert channel.said == ["пинг большой, вот и мажет"]
+    held = tool_texts(agent)[0]
+    assert held.startswith("не отправлено") and "в смысле почему пинг" in held
+    assert "я тоже тут" not in held
+    assert [event.text for event in await agent.queue.next_batch()] == ["я тоже тут"]
+
+
+async def test_reply_is_held_at_most_max_times_per_turn(config):
+    config = replace(config, max_held_replies=1)
+    agent, llm, channel, _ = make(config, [call("say", text="раз"), call("say", "2", text="два")])
+    agent.queue = EventQueue(0.01, 0.1, 20)
+    complete = llm.complete
+
+    async def chatty_complete(messages, tools):
+        # Зритель дописывает каждый раз, пока Шери думает.
+        agent.queue.put(viewer("уточнение"))
+        return await complete(messages, tools)
+
+    llm.complete = chatty_complete
+    await agent.handle([viewer("вопрос")])
+    assert channel.said == ["два"]
+
+
+async def test_message_sent_while_thinking_is_marked_for_next_turn(config):
+    agent, llm, _, _ = make(config, [call("say", text="пинг"), call("stay_silent", "2")])
+    await agent.handle([viewer("шери, что с игрой?")])
+    assert agent.last_reply is not None
+    # Модель думает секунды, а в тесте ход занимает меньше шага часов.
+    said = datetime.now()
+    started = said - timedelta(seconds=5)
+    agent.last_reply = (started, said)
+    await agent.handle([
+        Event("test", Role.VIEWER, "vasya", "в смысле почему пинг?", started),
+        Event("test", Role.VIEWER, "vasya", "а теперь новое", said),
+    ])
+    lines = llm.requests[-1][0][-1]["content"].splitlines()
+    assert '"sent_before_your_reply": true' in lines[0]
+    assert "sent_before_your_reply" not in lines[1]
+
+
+async def test_nothing_is_marked_after_silence(config):
+    agent, llm, _, _ = make(config, [call("stay_silent")])
+    await agent.handle([viewer("шери, что с игрой?")])
+    assert agent.last_reply is None
+    await agent.handle([viewer("ну?")])
+    assert "sent_before_your_reply" not in llm.requests[-1][0][-1]["content"]

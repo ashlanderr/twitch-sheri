@@ -19,18 +19,19 @@ class Event:
     text: str
     time: datetime = field(default_factory=datetime.now)
 
-    def to_line(self) -> str:
+    def to_line(self, before_reply: bool = False) -> str:
         # JSON экранирует текст, поэтому зритель не подделает строку чужого события.
-        return json.dumps(
-            {
-                "time": self.time.strftime("%d.%m %H:%M"),
-                "source": self.source,
-                "role": self.role.name.lower(),
-                "user": self.user,
-                "text": self.text,
-            },
-            ensure_ascii=False,
-        )
+        line = {
+            "time": self.time.strftime("%d.%m %H:%M"),
+            "source": self.source,
+            "role": self.role.name.lower(),
+            "user": self.user,
+            "text": self.text,
+        }
+        if before_reply:
+            # Сказано, пока Шери думал над прошлым ходом: его ответ автор ещё не видел.
+            line["sent_before_your_reply"] = True
+        return json.dumps(line, ensure_ascii=False)
 
 
 def _same_turn(first: Event, event: Event) -> bool:
@@ -76,3 +77,22 @@ class EventQueue:
                 break
             batch.append(event)
         return batch
+
+    def empty(self) -> bool:
+        return self._held is None and self._queue.empty()
+
+    def take_followups(self, batch: list[Event]) -> list[Event]:
+        """Забирает из очереди то, что те же люди дописали, пока шёл ход по batch.
+        Остальные события остаются в очереди в прежнем порядке."""
+        users = {event.user.lower() for event in batch}
+        taken: list[Event] = []
+        rest: list[Event] = []
+        while not self._queue.empty():
+            event = self._queue.get_nowait()
+            if event.user.lower() in users and _same_turn(batch[0], event):
+                taken.append(event)
+            else:
+                rest.append(event)
+        for event in rest:
+            self._queue.put_nowait(event)
+        return taken

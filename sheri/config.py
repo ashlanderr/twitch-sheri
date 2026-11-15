@@ -22,6 +22,9 @@ class Config:
     debounce_seconds: float = 3.0
     batch_max_wait_seconds: float = 8.0
     max_batch: int = 20
+    # Сколько раз за ход ответ можно придержать, потому что тот же человек дописал
+    # вопрос, пока Шери думал. Больше нельзя: в бурном чате он бы не ответил вовсе.
+    max_held_replies: int = 2
     # Анекдот: use_skill, joke_search, иногда второй поиск, потом say.
     max_tool_rounds: int = 6
     prompts_dir: Path = ROOT / "prompts"

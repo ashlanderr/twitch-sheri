@@ -20,6 +20,14 @@ COMPACTION_NOTICE = (
 )
 
 
+# Ответ ещё не ушёл в чат, а те же люди дописали новое: вместо двух ответов подряд
+# модель переписывает один с учётом всего.
+REPLY_HELD = (
+    "не отправлено: пока ты думал, пришло ещё:\n{lines}\n"
+    "Ответь один раз с учётом всего через say. Если отвечать уже не на что, stay_silent."
+)
+
+
 SCREENSHOT_CAPTION = "Снимок экрана стрима от look_at_screen, сделан в {time}:"
 # В истории живёт только последний снимок и недолго: каждый запрос с ним
 # стоит пару тысяч токенов, пусть и из кэша. В history.json он не попадает.
@@ -58,6 +66,10 @@ class Agent:
         # Когда сделан снимок, который сейчас лежит в истории.
         self.screenshot_taken: float | None = None
         self.clock = time.monotonic
+        # Очередь, из которой пришёл текущий ход: в неё смотрим перед отправкой ответа.
+        self.queue: EventQueue | None = None
+        # Начало прошлого хода и момент, когда его ответ ушёл в чат.
+        self.last_reply: tuple[datetime, datetime] | None = None
 
     def _build_system_prompt(self) -> str:
         return build_system_prompt(self.config.prompts_dir, self.memory, self.tools.skills)
@@ -78,6 +90,7 @@ class Agent:
         os.replace(temporary, self.history_path)
 
     async def run(self, queue: EventQueue) -> None:
+        self.queue = queue
         while True:
             events = await queue.next_batch()
             try:
@@ -94,11 +107,22 @@ class Agent:
             ctx = TurnContext(actor=events[0].user, role=role)
         else:
             ctx = TurnContext(actor="чат", role=role)
-        await self._turn("\n".join(event.to_line() for event in events), ctx)
+        started = datetime.now()
+        lines = "\n".join(event.to_line(self._before_reply(event)) for event in events)
+        said = await self._turn(lines, ctx, events)
+        self.last_reply = (started, said) if said else None
         if self.last_prompt_tokens >= self.config.history_high_tokens:
             await self._compact()
 
-    async def _turn(self, content: str, ctx: TurnContext) -> None:
+    def _before_reply(self, event: Event) -> bool:
+        """Сказано во время прошлого хода, до того как его ответ ушёл в чат."""
+        if self.last_reply is None:
+            return False
+        started, said = self.last_reply
+        return started <= event.time < said
+
+    async def _turn(self, content: str, ctx: TurnContext, events: list[Event] = ()) -> datetime | None:
+        """Возвращает момент, когда ответ ушёл в чат, или None, если Шери промолчал."""
         if (
             self.screenshot_taken is not None
             and self.clock() - self.screenshot_taken > self.config.screenshot_ttl_seconds
@@ -108,8 +132,12 @@ class Agent:
             self._drop_screenshot()
         self.history.append({"role": "user", "content": content})
         done: set[tuple[str, str]] = set()
+        said: datetime | None = None
+        held = 0
+        rounds = 0
         try:
-            for _ in range(self.config.max_tool_rounds):
+            while rounds < self.config.max_tool_rounds:
+                rounds += 1
                 messages = [{"role": "system", "content": self.system_prompt}, *self.history]
                 message, self.last_prompt_tokens = await self.llm.complete(messages, self.tools.schemas)
                 self.history.append(message)
@@ -120,12 +148,24 @@ class Agent:
                 images: list[str] = []
                 for call in calls:
                     key = (call["function"]["name"], call["function"]["arguments"])
-                    if key in done:
+                    followups = []
+                    if key[0] == "say" and events and self.queue and held < self.config.max_held_replies:
+                        followups = self.queue.take_followups(list(events))
+                    if followups:
+                        held += 1
+                        # Переписанный ответ не должен съедать раунды на инструменты.
+                        rounds -= 1
+                        lines = "\n".join(event.to_line() for event in followups)
+                        text = REPLY_HELD.format(lines=lines)
+                        log.info("Ответ придержан: пришло ещё %s сообщ.", len(followups))
+                    elif key in done:
                         # Модель иногда повторяет уже сделанное действие вместо завершения хода.
                         text = "уже выполнено в этом ходе, не повторяй. Заверши ход: say или stay_silent"
                     else:
                         result = await self.tools.call(*key, ctx)
                         text = result.text
+                        if key[0] == "say" and text == "отправлено":
+                            said = datetime.now()
                         finished = finished or result.ends_turn
                         if result.image:
                             images.append(result.image)
@@ -146,6 +186,7 @@ class Agent:
                     break
         finally:
             self._save_history()
+        return said
 
     def _drop_screenshot(self) -> None:
         for message in self.history:

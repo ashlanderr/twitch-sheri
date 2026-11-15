@@ -111,3 +111,26 @@ async def test_held_event_starts_next_batch_and_keeps_order():
     queue.put(viewer(text="з2"))
     assert texts(await queue.next_batch()) == ["м1"]
     assert texts(await queue.next_batch()) == ["з1", "з2"]
+
+
+def test_followups_are_taken_only_from_same_people_and_rest_keeps_order():
+    queue = EventQueue(DEBOUNCE, MAX_WAIT, 20)
+    batch = [viewer(user="vasya", text="шери что с игрой")]
+    for event in (
+        viewer(user="petya", text="п1"),
+        viewer(user="Vasya", text="в смысле почему пинг"),
+        moderator(user="vasya", text="чужие права"),
+        viewer(user="petya", text="п2"),
+    ):
+        queue.put(event)
+    assert texts(queue.take_followups(batch)) == ["в смысле почему пинг"]
+    assert texts(queue.take_followups(batch)) == []
+
+
+async def test_events_left_after_followups_still_come_in_order():
+    queue = EventQueue(DEBOUNCE, MAX_WAIT, 20)
+    queue.put(viewer(user="petya", text="п1"))
+    queue.put(viewer(user="vasya", text="в1"))
+    queue.put(viewer(user="petya", text="п2"))
+    queue.take_followups([viewer(user="vasya")])
+    assert texts(await queue.next_batch()) == ["п1", "п2"]
